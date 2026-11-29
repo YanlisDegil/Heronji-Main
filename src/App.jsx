@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef, Suspense } from 'react'
-import { Canvas, useFrame } from '@react-three/fiber'
+import React, { useState, useEffect, useRef, Suspense, useCallback } from 'react'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Navbar } from './components/ui/Navbar'
 import { HeroRoomScene } from './components/3d/HeroRoomScene'
@@ -10,8 +10,22 @@ import { playClickSound, playWarpSound, playWarningSound } from './utils/audio'
 import { HiArrowDown, HiExternalLink } from 'react-icons/hi'
 import { BiAtom, BiBookOpen } from 'react-icons/bi'
 
-// ─── SILKY-SMOOTH DAMPED 3D CAMERA CONTROLLER (ZERO REACT RE-RENDERS ON SCROLL) ───
-function CameraController({ targetCameraYRef, mousePosRef, isZooming }) {
+// ─── DETECT MOBILE / TOUCH DEVICE ───
+function isTouchDevice() {
+  return 'ontouchstart' in window || navigator.maxTouchPoints > 0
+}
+
+// ─── RESPONSIVE CAMERA CONTROLLER ───
+function CameraController({ targetCameraYRef, mousePosRef, isZooming, isMobile }) {
+  const { camera, size } = useThree()
+
+  // Dynamically adjust FOV for mobile
+  useEffect(() => {
+    const targetFov = isMobile ? 58 : 46
+    camera.fov = targetFov
+    camera.updateProjectionMatrix()
+  }, [isMobile, camera, size])
+
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05)
 
@@ -24,13 +38,81 @@ function CameraController({ targetCameraYRef, mousePosRef, isZooming }) {
     const mx = mousePosRef.current.x
     const my = mousePosRef.current.y
 
-    state.camera.position.y = THREE.MathUtils.damp(state.camera.position.y, targetY, 5.5, dt)
-    state.camera.position.x = THREE.MathUtils.damp(state.camera.position.x, mx * 0.22, 4.5, dt)
-    state.camera.position.z = THREE.MathUtils.damp(state.camera.position.z, 5.3, 5.5, dt)
+    // Less parallax on mobile
+    const parallaxX = isMobile ? 0.06 : 0.22
+    const parallaxLookX = isMobile ? 0.02 : 0.08
+    const parallaxLookY = isMobile ? 0.02 : 0.06
+    const targetZ = isMobile ? 6.8 : 5.3
 
-    state.camera.lookAt(mx * 0.08, state.camera.position.y - 0.18 + my * 0.06, 0)
+    state.camera.position.y = THREE.MathUtils.damp(state.camera.position.y, targetY, 5.5, dt)
+    state.camera.position.x = THREE.MathUtils.damp(state.camera.position.x, mx * parallaxX, 4.5, dt)
+    state.camera.position.z = THREE.MathUtils.damp(state.camera.position.z, targetZ, 5.5, dt)
+
+    state.camera.lookAt(mx * parallaxLookX, state.camera.position.y - 0.18 + my * parallaxLookY, 0)
   })
   return null
+}
+
+// ─── SCROLL-TRIGGERED FADE-IN HOOK ───
+function useScrollReveal(ref, threshold = 0.15) {
+  const [isVisible, setIsVisible] = useState(false)
+
+  useEffect(() => {
+    if (!ref.current) return
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setIsVisible(true)
+          observer.unobserve(entry.target)
+        }
+      },
+      { threshold }
+    )
+    observer.observe(ref.current)
+    return () => observer.disconnect()
+  }, [ref, threshold])
+
+  return isVisible
+}
+
+// ─── ANIMATED PROJECT CARD WRAPPER ───
+function RevealCard({ children, className = '', delay = 0 }) {
+  const cardRef = useRef(null)
+  const isVisible = useScrollReveal(cardRef, 0.1)
+
+  return (
+    <div
+      ref={cardRef}
+      className={`transform transition-all duration-1000 ease-out ${
+        isVisible
+          ? 'opacity-100 translate-y-0 scale-100'
+          : 'opacity-0 translate-y-12 scale-95'
+      } ${className}`}
+      style={{ transitionDelay: `${delay}ms` }}
+    >
+      {children}
+    </div>
+  )
+}
+
+// ─── LOADING SCREEN ───
+function LoadingScreen({ progress }) {
+  return (
+    <div className="fixed inset-0 z-[100] bg-[#0e1726] flex flex-col items-center justify-center gap-6 transition-opacity duration-700">
+      <div className="w-12 h-12 rounded-xl bg-slate-900 border border-slate-700 flex items-center justify-center animate-pulse">
+        <span className="font-mono font-bold text-lg text-slate-100">H.fx</span>
+      </div>
+      <div className="flex flex-col items-center gap-3">
+        <div className="w-48 h-1 bg-slate-800 rounded-full overflow-hidden">
+          <div
+            className="h-full bg-slate-400 rounded-full transition-all duration-500"
+            style={{ width: `${progress}%` }}
+          />
+        </div>
+        <span className="text-xs font-mono text-slate-500">HERONJI YÜKLENIYOR...</span>
+      </div>
+    </div>
+  )
 }
 
 export default function App() {
@@ -38,6 +120,9 @@ export default function App() {
   const [activeDot, setActiveDot] = useState(0)
   const [isZooming, setIsZooming] = useState(false)
   const [notReadyStates, setNotReadyStates] = useState({})
+  const [isMobile, setIsMobile] = useState(false)
+  const [isLoaded, setIsLoaded] = useState(false)
+  const [loadProgress, setLoadProgress] = useState(0)
 
   // High-frequency refs for 60/120fps smooth 3D animation without React re-render stutter
   const targetCameraYRef = useRef(0.55)
@@ -51,6 +136,33 @@ export default function App() {
   const proj4Ref = useRef(null)
   const proj5Ref = useRef(null)
   const aboutSectionRef = useRef(null)
+
+  // Detect mobile on mount & resize
+  useEffect(() => {
+    const checkMobile = () => {
+      setIsMobile(window.innerWidth < 768 || isTouchDevice())
+    }
+    checkMobile()
+    window.addEventListener('resize', checkMobile)
+    return () => window.removeEventListener('resize', checkMobile)
+  }, [])
+
+  // Simulated loading
+  useEffect(() => {
+    let p = 0
+    const interval = setInterval(() => {
+      p += Math.random() * 25 + 10
+      if (p >= 100) {
+        p = 100
+        setLoadProgress(100)
+        setTimeout(() => setIsLoaded(true), 400)
+        clearInterval(interval)
+      } else {
+        setLoadProgress(Math.min(p, 95))
+      }
+    }, 200)
+    return () => clearInterval(interval)
+  }, [])
 
   useEffect(() => {
     const computeCameraTarget = () => {
@@ -122,12 +234,22 @@ export default function App() {
       mousePosRef.current.y = -(e.clientY / window.innerHeight) * 2 + 1
     }
 
+    // Touch parallax (subtle tilt based on touch position)
+    const handleTouchMove = (e) => {
+      if (e.touches.length === 1) {
+        const touch = e.touches[0]
+        mousePosRef.current.x = (touch.clientX / window.innerWidth) * 2 - 1
+        mousePosRef.current.y = -(touch.clientY / window.innerHeight) * 2 + 1
+      }
+    }
+
     computeCameraTarget()
     window.addEventListener('scroll', computeCameraTarget, { passive: true })
     window.addEventListener('resize', computeCameraTarget, { passive: true })
     window.addEventListener('mousemove', handleMouseMove, { passive: true })
+    window.addEventListener('touchmove', handleTouchMove, { passive: true })
 
-    // Silky smooth mouse-wheel damping (works with mouse wheels & trackpads, preserves pinch-zoom & touch)
+    // Silky smooth mouse-wheel damping — ONLY for non-touch devices
     let wheelTargetY = window.scrollY
     let wheelCurrentY = window.scrollY
     let wheelRafId = null
@@ -148,7 +270,7 @@ export default function App() {
     }
 
     const handleWheel = (e) => {
-      if (e.ctrlKey || e.metaKey) return // keep browser zoom working
+      if (e.ctrlKey || e.metaKey) return
       e.preventDefault()
       if (!wheelActive) {
         wheelCurrentY = window.scrollY
@@ -163,13 +285,20 @@ export default function App() {
       }
     }
 
-    window.addEventListener('wheel', handleWheel, { passive: false })
+    // Only attach wheel hijack on non-touch devices (mobile uses native momentum scroll)
+    const isTouch = isTouchDevice()
+    if (!isTouch) {
+      window.addEventListener('wheel', handleWheel, { passive: false })
+    }
 
     return () => {
       window.removeEventListener('scroll', computeCameraTarget)
       window.removeEventListener('resize', computeCameraTarget)
       window.removeEventListener('mousemove', handleMouseMove)
-      window.removeEventListener('wheel', handleWheel)
+      window.removeEventListener('touchmove', handleTouchMove)
+      if (!isTouch) {
+        window.removeEventListener('wheel', handleWheel)
+      }
       if (wheelRafId) cancelAnimationFrame(wheelRafId)
     }
   }, [])
@@ -238,11 +367,21 @@ export default function App() {
 
   return (
     <div className="relative min-h-screen bg-[#111c30] text-slate-100 selection:bg-slate-700 selection:text-white font-sans overflow-x-hidden">
-      {/* Top Navbar */}
-      <Navbar currentSection={currentSection} onNavigate={handleNavigate} />
+      {/* Loading Screen */}
+      {!isLoaded && <LoadingScreen progress={loadProgress} />}
 
-      {/* Minimal Vertical Section Indicator on Right Edge */}
-      <div className="fixed right-3 sm:right-5 top-1/2 -translate-y-1/2 z-40 hidden sm:flex flex-col items-end gap-2.5 pointer-events-auto">
+      {/* Zoom overlay flash */}
+      <div
+        className={`fixed inset-0 z-[90] bg-white pointer-events-none transition-opacity duration-500 ${
+          isZooming ? 'opacity-30' : 'opacity-0'
+        }`}
+      />
+
+      {/* Top Navbar */}
+      <Navbar currentSection={currentSection} onNavigate={handleNavigate} isMobile={isMobile} />
+
+      {/* Minimal Vertical Section Indicator on Right Edge — Hidden on mobile */}
+      <div className="fixed right-3 sm:right-5 top-1/2 -translate-y-1/2 z-40 hidden md:flex flex-col items-end gap-2.5 pointer-events-auto">
         {navDots.map((dot, idx) => (
           <button
             key={dot.label}
@@ -273,12 +412,38 @@ export default function App() {
         ))}
       </div>
 
+      {/* Mobile bottom section indicator */}
+      {isMobile && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 pointer-events-auto bg-slate-900/70 backdrop-blur-md px-3 py-2 rounded-full border border-slate-700/50">
+          {navDots.map((dot, idx) => (
+            <button
+              key={dot.label}
+              onClick={() => {
+                playClickSound()
+                if (idx === 0) window.scrollTo({ top: 0, behavior: 'smooth' })
+                else dot.ref.current?.scrollIntoView({ behavior: 'smooth' })
+              }}
+              className="focus:outline-none"
+              title={dot.label}
+            >
+              <span
+                className={`block rounded-full transition-all duration-300 ${
+                  activeDot === idx
+                    ? 'w-2.5 h-2.5 bg-white shadow-[0_0_6px_rgba(255,255,255,0.5)]'
+                    : 'w-1.5 h-1.5 bg-slate-500/60'
+                }`}
+              />
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* ─── FIXED FULLSCREEN 3D CANVAS ─── */}
       <div className="fixed inset-0 z-0 pointer-events-auto">
         <Canvas
-          camera={{ position: [0, 0.55, 5.3], fov: 46 }}
-          dpr={[1, 2]}
-          gl={{ antialias: true, alpha: false }}
+          camera={{ position: [0, 0.55, isMobile ? 6.8 : 5.3], fov: isMobile ? 58 : 46 }}
+          dpr={isMobile ? [1, 1.5] : [1, 2]}
+          gl={{ antialias: !isMobile, alpha: false }}
         >
           {/* Rich Sky-Slate Horizon Background & Soft Atmospheric Fog */}
           <color attach="background" args={['#131e33']} />
@@ -295,231 +460,262 @@ export default function App() {
               targetCameraYRef={targetCameraYRef}
               mousePosRef={mousePosRef}
               isZooming={isZooming}
+              isMobile={isMobile}
             />
 
             {/* 1. REALISTIC 3D DESK & WHITE PANORAMIC PC SETUP (Top at y = 0) */}
-            <HeroRoomScene mousePosRef={mousePosRef} />
+            <HeroRoomScene mousePosRef={mousePosRef} isMobile={isMobile} />
 
             {/* 2. REALISTIC VOLUMETRIC 3D CLOUDS (Between desk & projects) */}
-            <CloudsTransition position={[0, -3.4, 0]} density={54} spread={[22, 2.8, 12]} />
+            <CloudsTransition
+              position={[0, -3.4, 0]}
+              density={isMobile ? 32 : 54}
+              spread={[22, 2.8, 12]}
+            />
 
             {/* 3. VERTICAL 3D PROJECT MONITORS (Stacked along Y-axis) */}
             <VerticalProjectCorridor
               notReadyStates={notReadyStates}
               onTriggerNotReady={handleTriggerNotReady}
               onOpenProject={handleOpenProject}
+              isMobile={isMobile}
             />
 
             {/* Lower Clouds Layer above Hakkımda */}
-            <CloudsTransition position={[0, -39.5, 0]} density={36} spread={[20, 2.4, 10]} />
+            <CloudsTransition
+              position={[0, -39.5, 0]}
+              density={isMobile ? 20 : 36}
+              spread={[20, 2.4, 10]}
+            />
           </Suspense>
         </Canvas>
       </div>
 
       {/* ─── SCROLLABLE CONTENT SECTIONS ─── */}
       <div className="relative z-10 pointer-events-none">
-        {/* 1. HERO SECTION (Positioned compactly on left so 3D desk & PC stand out clearly) */}
-        <section ref={heroRef} className="min-h-screen flex flex-col justify-between pt-24 pb-8 px-4 sm:px-8 max-w-7xl mx-auto">
-          <div className="pointer-events-auto max-w-md mt-2 sm:mt-8 bg-slate-950/45 backdrop-blur-md p-5 sm:p-6 rounded-2xl border border-slate-700/60 shadow-2xl">
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-slate-900/90 border border-slate-700 text-slate-300 text-[11px] font-mono mb-3">
-              <span className="w-2 h-2 rounded-full bg-emerald-400" />
-              <span>HERONJI.FX // DONANIM &amp; 3D MİMARİ</span>
+        {/* 1. HERO SECTION */}
+        <section
+          ref={heroRef}
+          className="min-h-screen flex flex-col justify-between pt-20 sm:pt-24 pb-6 sm:pb-8 px-3 sm:px-8 max-w-7xl mx-auto"
+        >
+          <RevealCard delay={200}>
+            <div className="pointer-events-auto w-full max-w-sm sm:max-w-md mt-2 sm:mt-8 bg-slate-950/50 backdrop-blur-lg p-4 sm:p-6 rounded-2xl border border-slate-700/60 shadow-2xl">
+              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-slate-900/90 border border-slate-700 text-slate-300 text-[10px] sm:text-[11px] font-mono mb-3">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                <span>HERONJI.FX // DONANIM &amp; 3D MİMARİ</span>
+              </div>
+
+              <h1 className="text-2xl sm:text-5xl font-extrabold tracking-tight text-white leading-tight">
+                HERONJI <br />
+                <span className="text-slate-300">TOPLULUĞU</span>
+              </h1>
+
+              <p className="mt-2 sm:mt-3 text-xs sm:text-sm text-slate-200 leading-relaxed font-normal">
+                2026 Kayseri MEB Uluslararası Çizgi İzleyen Robot çalışmalarından gerçek zamanlı
+                3D bilim laboratuvarlarına uzanan bağımsız mühendislik alanı.
+              </p>
+
+              {/* Quick Action Buttons */}
+              <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 mt-4 sm:mt-5">
+                <button
+                  onClick={() => {
+                    playClickSound()
+                    handleNavigate('projects')
+                  }}
+                  className="px-3 sm:px-4 py-2 rounded-lg bg-slate-100 hover:bg-white text-slate-900 text-xs font-semibold transition-all flex items-center gap-1.5 shadow-sm active:scale-95"
+                >
+                  <span>Projeleri Gör</span>
+                  <HiArrowDown className="text-sm" />
+                </button>
+
+                <a
+                  href="https://lab-dedektifi.vercel.app/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => playClickSound()}
+                  className="px-3 py-2 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium transition-all flex items-center gap-1.5 active:scale-95"
+                >
+                  <BiAtom className="text-emerald-400 text-sm" />
+                  <span className="hidden sm:inline">Lab Dedektifi</span>
+                  <span className="sm:hidden">Lab</span>
+                  <HiExternalLink className="text-slate-400" />
+                </a>
+
+                <a
+                  href="https://yanlisdegil.github.io/Yanlis-Degil/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => playClickSound()}
+                  className="px-3 py-2 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium transition-all flex items-center gap-1.5 active:scale-95"
+                >
+                  <BiBookOpen className="text-sky-400 text-sm" />
+                  <span className="hidden sm:inline">Yanlış Değil</span>
+                  <span className="sm:hidden">Y.D.</span>
+                  <HiExternalLink className="text-slate-400" />
+                </a>
+              </div>
             </div>
-
-            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-tight">
-              HERONJI <br />
-              <span className="text-slate-300">TOPLULUĞU</span>
-            </h1>
-
-            <p className="mt-3 text-xs sm:text-sm text-slate-200 leading-relaxed font-normal">
-              2026 Kayseri MEB Uluslararası Çizgi İzleyen Robot çalışmalarından gerçek zamanlı
-              3D bilim laboratuvarlarına uzanan bağımsız mühendislik alanı.
-            </p>
-
-            {/* Quick Action Buttons */}
-            <div className="flex flex-wrap items-center gap-2.5 mt-5">
-              <button
-                onClick={() => {
-                  playClickSound()
-                  handleNavigate('projects')
-                }}
-                className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-white text-slate-900 text-xs font-semibold transition-all flex items-center gap-1.5 shadow-sm"
-              >
-                <span>Projeleri Gör</span>
-                <HiArrowDown className="text-sm" />
-              </button>
-
-              <a
-                href="https://lab-dedektifi.vercel.app/"
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => playClickSound()}
-                className="px-3.5 py-2 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium transition-all flex items-center gap-1.5"
-              >
-                <BiAtom className="text-emerald-400 text-sm" />
-                <span>Lab Dedektifi</span>
-                <HiExternalLink className="text-slate-400" />
-              </a>
-
-              <a
-                href="https://yanlisdegil.github.io/Yanlis-Degil/"
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => playClickSound()}
-                className="px-3.5 py-2 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium transition-all flex items-center gap-1.5"
-              >
-                <BiBookOpen className="text-sky-400 text-sm" />
-                <span>Yanlış Değil</span>
-                <HiExternalLink className="text-slate-400" />
-              </a>
-            </div>
-          </div>
+          </RevealCard>
 
           {/* Bottom Scroll Prompt */}
-          <div className="pointer-events-auto flex items-center justify-between text-xs font-mono text-slate-200 border-t border-slate-700/50 pt-3 bg-slate-950/35 backdrop-blur-sm px-4 py-2 rounded-xl">
-            <div className="flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              <span>HERONJI MASAÜSTÜ KURULUMU</span>
+          <RevealCard delay={600}>
+            <div className="pointer-events-auto flex flex-col sm:flex-row items-start sm:items-center justify-between text-[10px] sm:text-xs font-mono text-slate-200 border-t border-slate-700/50 pt-3 bg-slate-950/35 backdrop-blur-sm px-3 sm:px-4 py-2 rounded-xl gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span>HERONJI MASAÜSTÜ KURULUMU</span>
+              </div>
+              <button
+                onClick={() => handleNavigate('projects')}
+                className="flex items-center gap-2 hover:text-white transition-colors cursor-pointer"
+              >
+                <span>AŞAĞI KAYDIR</span>
+                <HiArrowDown className="animate-bounce" />
+              </button>
             </div>
-            <button
-              onClick={() => handleNavigate('projects')}
-              className="flex items-center gap-2 hover:text-white transition-colors cursor-pointer"
-            >
-              <span>AŞAĞI KAYDIRIN // BULUTLARDAN GEÇİN</span>
-              <HiArrowDown className="animate-bounce" />
-            </button>
-          </div>
+          </RevealCard>
         </section>
 
         {/* ─── 3D CLOUDS STRATUM ─── */}
-        <div ref={cloudsRef} className="h-[55vh] flex items-center justify-center">
-          <div className="pointer-events-auto px-4 py-1.5 rounded-full bg-slate-900/60 backdrop-blur-md border border-slate-600/50 text-xs font-mono text-slate-200 shadow-lg">
-            ☁️ BULUT KATMANI // PROJELERE İNİLİYOR
-          </div>
+        <div ref={cloudsRef} className="h-[65vh] sm:h-[55vh] flex items-center justify-center">
+          <RevealCard>
+            <div className="pointer-events-auto px-3 sm:px-4 py-1.5 rounded-full bg-slate-900/60 backdrop-blur-md border border-slate-600/50 text-[10px] sm:text-xs font-mono text-slate-200 shadow-lg">
+              ☁️ BULUT KATMANI // PROJELERE İNİLİYOR
+            </div>
+          </RevealCard>
         </div>
 
         {/* ─── 2. VERTICAL PROJECTS SECTIONS ─── */}
         {/* Project 1: Laboratuvar Dedektifi */}
-        <section ref={proj1Ref} className="min-h-screen flex flex-col justify-end pb-14 px-4 sm:px-8 max-w-7xl mx-auto">
-          <div className="pointer-events-auto max-w-md bg-slate-950/65 backdrop-blur-md p-5 rounded-xl border border-slate-700/70 shadow-xl">
-            <div className="flex items-center gap-2 mb-1">
-              <span className="w-2 h-2 rounded-full bg-emerald-400" />
-              <span className="text-xs font-mono font-semibold text-emerald-400">01 // CANLI PROJE</span>
+        <section ref={proj1Ref} className="min-h-screen flex flex-col justify-end pb-10 sm:pb-14 px-3 sm:px-8 max-w-7xl mx-auto">
+          <RevealCard delay={100}>
+            <div className="pointer-events-auto w-full max-w-sm sm:max-w-md bg-slate-950/70 backdrop-blur-lg p-4 sm:p-5 rounded-xl border border-slate-700/70 shadow-xl">
+              <div className="flex items-center gap-2 mb-1">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                <span className="text-[10px] sm:text-xs font-mono font-semibold text-emerald-400">01 // CANLI PROJE</span>
+              </div>
+              <h2 className="text-lg sm:text-2xl font-bold text-white">Laboratuvar Dedektifi</h2>
+              <p className="text-[10px] sm:text-xs text-slate-300 mt-1 leading-relaxed">
+                Fizik, Kimya ve Biyoloji deneylerini tarayıcıda çalıştıran 3D bilim simülasyonu.
+              </p>
+              <div className="mt-3">
+                <a
+                  href="https://lab-dedektifi.vercel.app/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => playWarpSound()}
+                  className="inline-flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] sm:text-xs font-semibold shadow-md transition-all active:scale-95"
+                >
+                  <span>Siteyi Aç</span>
+                  <HiExternalLink />
+                </a>
+              </div>
             </div>
-            <h2 className="text-xl sm:text-2xl font-bold text-white">Laboratuvar Dedektifi</h2>
-            <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-              Fizik, Kimya ve Biyoloji deneylerini tarayıcıda çalıştıran 3D bilim simülasyonu.
-            </p>
-            <div className="mt-3">
-              <a
-                href="https://lab-dedektifi.vercel.app/"
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => playWarpSound()}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-md transition-all"
-              >
-                <span>Siteyi Aç (lab-dedektifi.vercel.app)</span>
-                <HiExternalLink />
-              </a>
-            </div>
-          </div>
+          </RevealCard>
         </section>
 
         {/* Project 2: Yanlış Değil */}
-        <section ref={proj2Ref} className="min-h-screen flex flex-col justify-end pb-14 px-4 sm:px-8 max-w-7xl mx-auto">
-          <div className="pointer-events-auto max-w-md bg-slate-950/65 backdrop-blur-md p-5 rounded-xl border border-slate-700/70 shadow-xl">
-            <div className="flex items-center gap-2 mb-1">
-              <span className="w-2 h-2 rounded-full bg-sky-400" />
-              <span className="text-xs font-mono font-semibold text-sky-400">02 // CANLI PLATFORM</span>
+        <section ref={proj2Ref} className="min-h-screen flex flex-col justify-end pb-10 sm:pb-14 px-3 sm:px-8 max-w-7xl mx-auto">
+          <RevealCard delay={100}>
+            <div className="pointer-events-auto w-full max-w-sm sm:max-w-md bg-slate-950/70 backdrop-blur-lg p-4 sm:p-5 rounded-xl border border-slate-700/70 shadow-xl">
+              <div className="flex items-center gap-2 mb-1">
+                <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" />
+                <span className="text-[10px] sm:text-xs font-mono font-semibold text-sky-400">02 // CANLI PLATFORM</span>
+              </div>
+              <h2 className="text-lg sm:text-2xl font-bold text-white">Yanlış Değil</h2>
+              <p className="text-[10px] sm:text-xs text-slate-300 mt-1 leading-relaxed">
+                "Yanlışını yakalar, nedenini anlatır." Felsefe, bilim ve kavram yanılgılarını çözümleyen eğitim platformu.
+              </p>
+              <div className="mt-3">
+                <a
+                  href="https://yanlisdegil.github.io/Yanlis-Degil/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => playClickSound()}
+                  className="inline-flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[10px] sm:text-xs font-semibold shadow-md transition-all active:scale-95"
+                >
+                  <span>Siteyi Aç</span>
+                  <HiExternalLink />
+                </a>
+              </div>
             </div>
-            <h2 className="text-xl sm:text-2xl font-bold text-white">Yanlış Değil</h2>
-            <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-              "Yanlışını yakalar, nedenini anlatır." Felsefe, bilim ve kavram yanılgılarını çözümleyen eğitim platformu.
-            </p>
-            <div className="mt-3">
-              <a
-                href="https://yanlisdegil.github.io/Yanlis-Degil/"
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => playClickSound()}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold shadow-md transition-all"
-              >
-                <span>Siteyi Aç (yanlisdegil.github.io/Yanlis-Degil)</span>
-                <HiExternalLink />
-              </a>
-            </div>
-          </div>
+          </RevealCard>
         </section>
 
         {/* Project 3: J.A.R.V.I.S. */}
-        <section ref={proj3Ref} className="min-h-screen flex flex-col justify-end pb-14 px-4 sm:px-8 max-w-7xl mx-auto">
-          <div className="pointer-events-auto max-w-md bg-slate-950/65 backdrop-blur-md p-5 rounded-xl border border-slate-700/70 shadow-xl">
-            <div className="flex items-center gap-2 mb-1">
-              <span className="w-2 h-2 rounded-full bg-purple-400" />
-              <span className="text-xs font-mono font-semibold text-purple-400">03 // DONANIM PROTOKOLÜ</span>
+        <section ref={proj3Ref} className="min-h-screen flex flex-col justify-end pb-10 sm:pb-14 px-3 sm:px-8 max-w-7xl mx-auto">
+          <RevealCard delay={100}>
+            <div className="pointer-events-auto w-full max-w-sm sm:max-w-md bg-slate-950/70 backdrop-blur-lg p-4 sm:p-5 rounded-xl border border-slate-700/70 shadow-xl">
+              <div className="flex items-center gap-2 mb-1">
+                <span className="w-2 h-2 rounded-full bg-purple-400" />
+                <span className="text-[10px] sm:text-xs font-mono font-semibold text-purple-400">03 // DONANIM PROTOKOLÜ</span>
+              </div>
+              <h2 className="text-lg sm:text-2xl font-bold text-white">J.A.R.V.I.S.</h2>
+              <p className="text-[10px] sm:text-xs text-slate-300 mt-1 leading-relaxed">
+                C/C++ ve Python tabanlı mikrodenetleyici donanım kontrolü ve otonom sistem çekirdeği.
+              </p>
+              <div className="mt-3">
+                <button
+                  onClick={() => handleTriggerNotReady('jarvis')}
+                  className="inline-flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-[10px] sm:text-xs font-medium transition-all active:scale-95"
+                >
+                  <span>Durumu Kontrol Et (Kilitli)</span>
+                </button>
+              </div>
             </div>
-            <h2 className="text-xl sm:text-2xl font-bold text-white">J.A.R.V.I.S.</h2>
-            <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-              C/C++ ve Python tabanlı mikrodenetleyici donanım kontrolü ve otonom sistem çekirdeği.
-            </p>
-            <div className="mt-3">
-              <button
-                onClick={() => handleTriggerNotReady('jarvis')}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium transition-all"
-              >
-                <span>Durumu Kontrol Et (Kilitli)</span>
-              </button>
-            </div>
-          </div>
+          </RevealCard>
         </section>
 
         {/* Project 4: FRIDAY */}
-        <section ref={proj4Ref} className="min-h-screen flex flex-col justify-end pb-14 px-4 sm:px-8 max-w-7xl mx-auto">
-          <div className="pointer-events-auto max-w-md bg-slate-950/65 backdrop-blur-md p-5 rounded-xl border border-slate-700/70 shadow-xl">
-            <div className="flex items-center gap-2 mb-1">
-              <span className="w-2 h-2 rounded-full bg-amber-400" />
-              <span className="text-xs font-mono font-semibold text-amber-400">04 // ROBOTİK TELEMETRİ</span>
+        <section ref={proj4Ref} className="min-h-screen flex flex-col justify-end pb-10 sm:pb-14 px-3 sm:px-8 max-w-7xl mx-auto">
+          <RevealCard delay={100}>
+            <div className="pointer-events-auto w-full max-w-sm sm:max-w-md bg-slate-950/70 backdrop-blur-lg p-4 sm:p-5 rounded-xl border border-slate-700/70 shadow-xl">
+              <div className="flex items-center gap-2 mb-1">
+                <span className="w-2 h-2 rounded-full bg-amber-400" />
+                <span className="text-[10px] sm:text-xs font-mono font-semibold text-amber-400">04 // ROBOTİK TELEMETRİ</span>
+              </div>
+              <h2 className="text-lg sm:text-2xl font-bold text-white">FRIDAY Telemetri</h2>
+              <p className="text-[10px] sm:text-xs text-slate-300 mt-1 leading-relaxed">
+                2026 Kayseri MEB Çizgi İzleyen Robot sensör kalibrasyonu, telemetri ve anlık motor telemetri analizi.
+              </p>
+              <div className="mt-3">
+                <button
+                  onClick={() => handleTriggerNotReady('friday')}
+                  className="inline-flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-[10px] sm:text-xs font-medium transition-all active:scale-95"
+                >
+                  <span>Durumu Kontrol Et (Kilitli)</span>
+                </button>
+              </div>
             </div>
-            <h2 className="text-xl sm:text-2xl font-bold text-white">FRIDAY Telemetri</h2>
-            <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-              2026 Kayseri MEB Çizgi İzleyen Robot sensör kalibrasyonu, PID hata katsayısı ve anlık motor telemetri analizi.
-            </p>
-            <div className="mt-3">
-              <button
-                onClick={() => handleTriggerNotReady('friday')}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium transition-all"
-              >
-                <span>Durumu Kontrol Et (Kilitli)</span>
-              </button>
-            </div>
-          </div>
+          </RevealCard>
         </section>
 
         {/* Project 5: ULTRON */}
-        <section ref={proj5Ref} className="min-h-screen flex flex-col justify-end pb-14 px-4 sm:px-8 max-w-7xl mx-auto">
-          <div className="pointer-events-auto max-w-md bg-slate-950/65 backdrop-blur-md p-5 rounded-xl border border-slate-700/70 shadow-xl">
-            <div className="flex items-center gap-2 mb-1">
-              <span className="w-2 h-2 rounded-full bg-rose-400" />
-              <span className="text-xs font-mono font-semibold text-rose-400">05 // GÜVENLİK ÇEKİRDEĞİ</span>
+        <section ref={proj5Ref} className="min-h-screen flex flex-col justify-end pb-10 sm:pb-14 px-3 sm:px-8 max-w-7xl mx-auto">
+          <RevealCard delay={100}>
+            <div className="pointer-events-auto w-full max-w-sm sm:max-w-md bg-slate-950/70 backdrop-blur-lg p-4 sm:p-5 rounded-xl border border-slate-700/70 shadow-xl">
+              <div className="flex items-center gap-2 mb-1">
+                <span className="w-2 h-2 rounded-full bg-rose-400" />
+                <span className="text-[10px] sm:text-xs font-mono font-semibold text-rose-400">05 // GÜVENLİK ÇEKİRDEĞİ</span>
+              </div>
+              <h2 className="text-lg sm:text-2xl font-bold text-white">ULTRON Mimari</h2>
+              <p className="text-[10px] sm:text-xs text-slate-300 mt-1 leading-relaxed">
+                Merkeziyetsiz gömülü cihaz haberleşmesi ve donanım seviyesinde otonom süreç güvenliği.
+              </p>
+              <div className="mt-3">
+                <button
+                  onClick={() => handleTriggerNotReady('ultron')}
+                  className="inline-flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-[10px] sm:text-xs font-medium transition-all active:scale-95"
+                >
+                  <span>Durumu Kontrol Et (Kilitli)</span>
+                </button>
+              </div>
             </div>
-            <h2 className="text-xl sm:text-2xl font-bold text-white">ULTRON Mimari</h2>
-            <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-              Merkeziyetsiz gömülü cihaz haberleşmesi ve donanım seviyesinde otonom süreç güvenliği.
-            </p>
-            <div className="mt-3">
-              <button
-                onClick={() => handleTriggerNotReady('ultron')}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium transition-all"
-              >
-                <span>Durumu Kontrol Et (Kilitli)</span>
-              </button>
-            </div>
-          </div>
+          </RevealCard>
         </section>
 
         {/* ─── 3. ABOUT SECTION (HAKKIMDA) ─── */}
         <div ref={aboutSectionRef} className="pointer-events-auto relative bg-[#0e1726]/95 border-t border-slate-800">
-          <AboutSection />
+          <AboutSection isMobile={isMobile} />
         </div>
       </div>
     </div>

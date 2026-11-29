@@ -190,7 +190,7 @@ function PCFan({ position, rotation = [0, 0, 0], size = 0.24, color1 = '#7dd3fc'
   )
 }
 
-export function HeroRoomScene({ mousePosRef }) {
+export function HeroRoomScene({ mousePosRef, isMobile = false }) {
   const roomGroupRef = useRef()
   const screenTexture = useMemo(() => createMonitorScreenTexture(), [])
 
@@ -225,15 +225,19 @@ export function HeroRoomScene({ mousePosRef }) {
     const mx = mousePosRef.current.x
     const my = mousePosRef.current.y
 
+    // Less rotation on mobile
+    const rotMultX = isMobile ? 0.015 : 0.045
+    const rotMultY = isMobile ? 0.01 : 0.028
+
     roomGroupRef.current.rotation.y = THREE.MathUtils.damp(
       roomGroupRef.current.rotation.y,
-      mx * 0.045,
+      mx * rotMultX,
       5,
       delta
     )
     roomGroupRef.current.rotation.x = THREE.MathUtils.damp(
       roomGroupRef.current.rotation.x,
-      -my * 0.028,
+      -my * rotMultY,
       5,
       delta
     )
@@ -260,8 +264,12 @@ export function HeroRoomScene({ mousePosRef }) {
     { x: 0.52, h: 0.39, w: 0.03, c: '#334155', rot: 0.16 },
   ]
 
+  // Mobile: scale down and center the desk
+  const mobileScale = isMobile ? 0.72 : 1
+  const mobileOffsetX = isMobile ? -0.1 : 0.25
+
   return (
-    <group ref={roomGroupRef} position={[0.25, -0.35, 0]}>
+    <group ref={roomGroupRef} position={[mobileOffsetX, -0.35, 0]} scale={mobileScale}>
       {/* ─── 1. DESK & OVERHEAD CABINET/SHELVING STRUCTURE ─── */}
       <group position={[0, -0.65, -0.4]}>
         {/* Main White Desk Tabletop */}
@@ -365,19 +373,21 @@ export function HeroRoomScene({ mousePosRef }) {
         </group>
 
         {/* Left Power Strip & Plugs on Side Wall (Authentic Detail from Photo) */}
-        <group position={[-2.11, 0.72, 0.25]} rotation={[0, 0, 0.06]}>
-          <mesh>
-            <boxGeometry args={[0.06, 0.48, 0.14]} />
-            <meshStandardMaterial color="#f8fafc" roughness={0.4} />
-          </mesh>
-          {/* Plugs & White Charger Bricks */}
-          {[0.12, 0, -0.14].map((py, idx) => (
-            <mesh key={idx} position={[0.06, py, 0]}>
-              <boxGeometry args={[0.08, 0.07, 0.07]} />
-              <meshStandardMaterial color={idx === 0 ? '#1e293b' : '#f1f5f9'} roughness={0.4} />
+        {!isMobile && (
+          <group position={[-2.11, 0.72, 0.25]} rotation={[0, 0, 0.06]}>
+            <mesh>
+              <boxGeometry args={[0.06, 0.48, 0.14]} />
+              <meshStandardMaterial color="#f8fafc" roughness={0.4} />
             </mesh>
-          ))}
-        </group>
+            {/* Plugs & White Charger Bricks */}
+            {[0.12, 0, -0.14].map((py, idx) => (
+              <mesh key={idx} position={[0.06, py, 0]}>
+                <boxGeometry args={[0.08, 0.07, 0.07]} />
+                <meshStandardMaterial color={idx === 0 ? '#1e293b' : '#f1f5f9'} roughness={0.4} />
+              </mesh>
+            ))}
+          </group>
+        )}
 
         {/* ─── 2. BLACK DESK MAT, MECHANICAL KEYBOARD & HONEYCOMB MOUSE ─── */}
         {/* Large Black Desk Mat */}
@@ -563,8 +573,9 @@ export function HeroRoomScene({ mousePosRef }) {
           </group>
 
           {/* ─── CASE FANS (MATCHING PHOTO'S EXACT LAYOUT) ─── */}
+          {/* On mobile reduce fan count for perf */}
           {/* 3 Bottom Intake Fans */}
-          {[-0.24, 0, 0.24].map((fz, i) => (
+          {(isMobile ? [0] : [-0.24, 0, 0.24]).map((fz, i) => (
             <PCFan
               key={`bot-${i}`}
               position={[-0.14, -0.45, fz]}
@@ -576,7 +587,7 @@ export function HeroRoomScene({ mousePosRef }) {
           ))}
 
           {/* 3 Vertical Side Fans (Along Rear-Right Wall) */}
-          {[0.25, 0, -0.25].map((fy, i) => (
+          {(isMobile ? [0] : [0.25, 0, -0.25]).map((fy, i) => (
             <PCFan
               key={`side-${i}`}
               position={[0.16, fy, 0.23]}
@@ -597,7 +608,7 @@ export function HeroRoomScene({ mousePosRef }) {
           />
 
           {/* 2 Top Radiator Fans */}
-          {[-0.15, 0.12].map((fz, i) => (
+          {(isMobile ? [-0.015] : [-0.15, 0.12]).map((fz, i) => (
             <PCFan
               key={`top-${i}`}
               position={[-0.12, 0.47, fz]}

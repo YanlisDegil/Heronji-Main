@@ -74,6 +74,7 @@ export function VerticalProjectCorridor({
   notReadyStates = {},
   onTriggerNotReady,
   onOpenProject,
+  isMobile = false,
 }) {
   return (
     <group position={[0, 0, 0]}>
@@ -85,6 +86,7 @@ export function VerticalProjectCorridor({
           remainingSeconds={notReadyStates[proj.id] || 0}
           onTriggerNotReady={() => onTriggerNotReady(proj.id)}
           onOpenProject={() => onOpenProject(proj)}
+          isMobile={isMobile}
         />
       ))}
     </group>
@@ -97,6 +99,7 @@ function VerticalScreenPod({
   remainingSeconds,
   onTriggerNotReady,
   onOpenProject,
+  isMobile,
 }) {
   const groupRef = useRef()
   const miniModelRef = useRef()
@@ -106,6 +109,10 @@ function VerticalScreenPod({
     const t = state.clock.elapsedTime
     if (miniModelRef.current) {
       miniModelRef.current.rotation.y = t * 0.7
+    }
+    // Gentle floating animation for the whole pod
+    if (groupRef.current) {
+      groupRef.current.position.y = project.yPos + Math.sin(t * 0.4 + project.yPos) * 0.04
     }
   })
 
@@ -120,8 +127,11 @@ function VerticalScreenPod({
     }
   }
 
+  // Responsive scale for mobile
+  const podScale = isMobile ? 0.65 : 1
+
   return (
-    <group ref={groupRef} position={[0, project.yPos, 0]}>
+    <group ref={groupRef} position={[0, project.yPos, 0]} scale={podScale}>
       {/* ─── ARCHITECTURAL PEDESTAL & PODIUM ─── */}
       {/* Heavy stone/concrete plinth base */}
       <mesh position={[0, -2.1, 0]}>
@@ -188,7 +198,7 @@ function VerticalScreenPod({
         <group position={[0, 0, 0.1]}>
           <Text
             position={[0, 0.5, 0]}
-            fontSize={0.24}
+            fontSize={isMobile ? 0.3 : 0.24}
             color="#f87171"
             anchorX="center"
             anchorY="middle"
@@ -198,7 +208,7 @@ function VerticalScreenPod({
 
           <Text
             position={[0, 0.18, 0]}
-            fontSize={0.11}
+            fontSize={isMobile ? 0.14 : 0.11}
             color="#cbd5e1"
             anchorX="center"
             anchorY="middle"
@@ -208,7 +218,7 @@ function VerticalScreenPod({
 
           <Text
             position={[0, -0.15, 0]}
-            fontSize={0.1}
+            fontSize={isMobile ? 0.13 : 0.1}
             color="#94a3b8"
             anchorX="center"
             anchorY="middle"
@@ -237,7 +247,7 @@ function VerticalScreenPod({
           {/* Top Header Badge */}
           <Text
             position={[-1.9, 0.98, 0]}
-            fontSize={0.085}
+            fontSize={isMobile ? 0.11 : 0.085}
             color={project.statusColor}
             anchorX="left"
             anchorY="middle"
@@ -247,7 +257,7 @@ function VerticalScreenPod({
 
           <Text
             position={[1.9, 0.98, 0]}
-            fontSize={0.08}
+            fontSize={isMobile ? 0.1 : 0.08}
             color="#64748b"
             anchorX="right"
             anchorY="middle"
@@ -258,7 +268,7 @@ function VerticalScreenPod({
           {/* Main Title */}
           <Text
             position={[0, 0.58, 0]}
-            fontSize={0.24}
+            fontSize={isMobile ? 0.3 : 0.24}
             color="#f8fafc"
             anchorX="center"
             anchorY="middle"
@@ -269,7 +279,7 @@ function VerticalScreenPod({
           {/* Tagline */}
           <Text
             position={[0, 0.28, 0]}
-            fontSize={0.105}
+            fontSize={isMobile ? 0.13 : 0.105}
             color="#94a3b8"
             anchorX="center"
             anchorY="middle"
@@ -363,7 +373,7 @@ function VerticalScreenPod({
             </mesh>
             <Text
               position={[0, 0, 0.018]}
-              fontSize={0.095}
+              fontSize={isMobile ? 0.12 : 0.095}
               color="#ffffff"
               anchorX="center"
               anchorY="middle"
@@ -387,7 +397,11 @@ function VerticalScreenPod({
       />
 
       {/* Realistic Cloud Wisps drifting gently around the base of the podium */}
-      <CloudsTransition position={[0, -2.1, -0.5]} density={12} spread={[7.5, 1.0, 3.5]} />
+      <CloudsTransition
+        position={[0, -2.1, -0.5]}
+        density={isMobile ? 6 : 12}
+        spread={[7.5, 1.0, 3.5]}
+      />
     </group>
   )
 }

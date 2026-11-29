@@ -2,6 +2,31 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    overscroll-behavior-y: none;
+  }
+
+  /* Better touch scrolling on mobile */
+  @media (max-width: 767px) {
+    html, body {
+      overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    /* Prevent double-tap zoom on buttons */
+    button, a {
+      touch-action: manipulation;
+    }
+  }
+}
+
 @layer utilities {
   .glass-panel {
     background: rgba(18, 24, 38, 0.75);
@@ -10,7 +35,7 @@
     border: 1px solid rgba(255, 255, 255, 0.08);
   }
   .glass-panel-elevated {
-    background: rgba(22, 30, 48, 0.85);
+    background: rgba(22, 30, 48, 0.88);
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
     border: 1px solid rgba(255, 255, 255, 0.12);
